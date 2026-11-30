@@ -7,7 +7,7 @@
 
 CrashFM DJ Stryker stops interrupting the bops.
 
-During races, songs play through without Stryker pausing them to talk. Optionally, his breaks between songs go too.
+During races, songs play through without Stryker pausing them to talk. Optionally, his breaks between songs go too, and the EA Trax popup can show the artist first.
 
 ## Requirements
 
@@ -29,6 +29,7 @@ Found in **PC SETTINGS › MODS › Shutup Stryker**.
 |---|---|---|
 | No DJ in the middle of songs | On | Stryker never cuts into a song that's playing. |
 | No DJ between songs | Off | When a song ends, the next one starts right away. The short CrashFM jingle may still play. |
+| EA Trax Popup | Normal | **Artist First** swaps the song title and artist lines in the EA Trax popup. |
 
 Menus and the DJ line at the start of a race are never changed. The mod only affects the radio, so gameplay, ghosts, best times and replays are untouched.
 

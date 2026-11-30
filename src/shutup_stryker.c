@@ -1,4 +1,4 @@
-/* Shutup Stryker 1.0: Crash FM's DJ stops interrupting songs, and optionally stops talking between them too.
+/* Shutup Stryker 1.1: Crash FM's DJ stops interrupting songs, and optionally stops talking between them too.
  *
  * How the game decides (gen/native/units/func_003F8C30.cpp, the race radio's DJ state machine, radio mode 5,
  * called every frame by func_003FACC0):
@@ -160,6 +160,52 @@ static void dj_update(B3ModHookCtx* ctx, const B3ModRegs* regs, B3ModResult* res
     api->next(ctx, regs, result);
 }
 
+/* ---- the EA TRAX popup: "Artist First" swaps its title and artist lines ----
+ * The popup, CB3EATraxDisplay D_01ECDE90 (tools/native/now_playing_popup.h): func_00438F10(display, title, artist,
+ * album) stores the three UTF-16 pointers at +0x40 / +0x44 / +0x48; its render func_00438F30, once a frame, counts
+ * the 5 s down, clears them at 0, and copies them into the text it draws (*(display +0x34) +0x20: +0x8 the title,
+ * +0x4 the artist, +0xC the album), fading over when the title pointer differs (func_00438FB0). Every song's popup (the game's, the port's custom soundtrack's, which put their own texts in through a port
+ * wrapper of func_00438F10, and OTHER MUSIC APPS', which calls func_00438F10's own row from inside its render wrapper)
+ * ends up as those pointers. So the mod wraps the render: before and after it, a title / artist pair it has not seen
+ * is swapped, in the display and in the text object, once; the album line stays. Presentation only. */
+#define TRAX_RENDER      0x00438F30u
+#define TRAX_DISPLAY     0x01ECDE90u
+#define TRAX_TITLE       0x40u
+#define TRAX_ARTIST      0x44u
+#define TRAX_TEXT_OBJ    0x34u
+static uint32_t trax_done_title, trax_done_artist;   /* the pair as the mod left it (swapped) */
+
+static int rd32(uint32_t a, uint32_t* v) { return api->read(self, a, v, 4); }
+static int wr32(uint32_t a, uint32_t v) { return api->write(self, a, &v, 4); }
+
+static void trax_swap(void) {
+    uint32_t t = 0, a = 0, obj = 0;
+    if (!rd32(TRAX_DISPLAY + TRAX_TITLE, &t) || !rd32(TRAX_DISPLAY + TRAX_ARTIST, &a)) return;
+    if (!t || !a) { trax_done_title = trax_done_artist = 0; return; }   /* nothing up */
+    if (t == trax_done_title && a == trax_done_artist) return;          /* already swapped */
+    if (api->get_setting(self, "trax_popup") != 1) return;
+    wr32(TRAX_DISPLAY + TRAX_TITLE, a);
+    wr32(TRAX_DISPLAY + TRAX_ARTIST, t);
+    if (rd32(TRAX_DISPLAY + TRAX_TEXT_OBJ, &obj) && obj) {   /* the text it draws: *(display +0x34) +0x20 */
+        uint32_t text = obj + 0x20u, k, v;
+        for (k = 0x4u; k <= 0x8u; k += 4u) {      /* +0x8 the title, +0x4 the artist, when already copied */
+            if (!rd32(text + k, &v)) continue;
+            if (v == t) wr32(text + k, a);
+            else if (v == a) wr32(text + k, t);
+        }
+    }
+    trax_done_title = a;
+    trax_done_artist = t;
+}
+
+/* func_00438F30: the popup's render, once a frame */
+static void trax_render(B3ModHookCtx* ctx, const B3ModRegs* regs, B3ModResult* result, void* user) {
+    (void)user;
+    trax_swap();                                   /* a popup put in before the render: swapped before it draws */
+    api->next(ctx, regs, result);
+    trax_swap();                                   /* one put in during it (OTHER MUSIC APPS): from the next frame */
+}
+
 B3MOD_DECLARE_VERSION()
 
 B3MOD_EXPORT int b3mod_main(const B3ModApi* a, B3ModSelf* s) {
@@ -167,6 +213,9 @@ B3MOD_EXPORT int b3mod_main(const B3ModApi* a, B3ModSelf* s) {
                         "Stryker never cuts into a song that is playing.", 0, 0, 1};
     B3ModSetting end = {sizeof(B3ModSetting), B3MOD_SETTING_TOGGLE, "no_song_end", "No DJ between songs",
                         "Stryker stays quiet when a song ends; the next song starts right away.", 0, 0, 0};
+    static const char* const trax_values[] = {"Normal", "Artist First"};
+    B3ModSetting trax = {sizeof(B3ModSetting), B3MOD_SETTING_CHOICE, "trax_popup", "EA Trax Popup",
+                         "Artist First swaps the song title and artist lines in the EA Trax popup.", trax_values, 2, 0};
     B3ModSetting log = {sizeof(B3ModSetting), B3MOD_SETTING_TOGGLE, "debug", "Debug Mode",
                         "Writes a line to the game's log each time the mod stops a DJ break.", 0, 0, 0};
     api = a;
@@ -178,8 +227,10 @@ B3MOD_EXPORT int b3mod_main(const B3ModApi* a, B3ModSelf* s) {
     }
     if (!api->add_setting(self, &mid)) return 2;
     if (!api->add_setting(self, &end)) return 3;
+    if (!api->add_setting(self, &trax)) return 4;
     if (!api->add_setting(self, &log)) return 4;
     if (!api->wrap(self, DJ_RADIO_UPDATE, dj_update, 0)) return 5;
     if (!api->wrap(self, SONG_POSITION_MS, song_position, 0)) return 6;
+    if (api->has_function(self, TRAX_RENDER) && !api->wrap(self, TRAX_RENDER, trax_render, 0)) return 7;
     return 0;
 }
